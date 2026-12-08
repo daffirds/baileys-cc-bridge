@@ -10,7 +10,7 @@
     "check": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.1.1",
     "pino": "^9.6.0",
     "sharp": "^0.35.5"
   },

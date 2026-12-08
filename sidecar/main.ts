@@ -100,8 +100,12 @@ function connect() {
 		markOnlineOnConnect: false,
 		syncFullHistory: false,
 		// Required on Baileys 7: without it, a message whose encryption session has to be
-		// re-established is dropped instead of retried. A retry of our own message resends it.
-		getMessage: async (key) => recent.get(key.id ?? '')?.message ?? { conversation: '' },
+		// re-established is dropped instead of retried. A retry of our own message resends it, so
+		// only messages this account sent are handed back (Baileys 7.0.2+ requires that).
+		getMessage: async (key) => {
+			const m = recent.get(key.id ?? '');
+			return m?.key.fromMe ? (m.message ?? undefined) : undefined;
+		},
 	});
 	sock.ev.on('creds.update', saveCreds);
 	sock.ev.on('contacts.upsert', learnContacts);
