@@ -37,6 +37,7 @@ import makeWASocket, {
 	type MiscMessageGenerationOptions,
 	type WAMessage,
 	type WASocket,
+	type WAVersion,
 } from 'baileys';
 import pino from 'pino';
 import sharp from 'sharp';
@@ -81,13 +82,35 @@ const emit = (msg: Json, then?: () => void) => {
 };
 
 const { state, saveCreds } = await useMultiFileAuthState(opts.auth);
-// The WhatsApp Web version a Baileys release ships with goes stale. This asks for the current one
-// and falls back to the built-in one when offline.
-const { version } = await fetchLatestBaileysVersion();
+// The WhatsApp Web version a Baileys release ships with goes stale, and WhatsApp refuses a stale one
+// with 405. So ask for the current one. A failed fetch (offline at boot, or the file moved upstream)
+// falls back to the bundled version, and is retried before every reconnect until one succeeds: a
+// single failure must not pin a refused version for as long as the process runs.
+let version: WAVersion | undefined;
+let versionIsCurrent = false;
+
+async function refreshVersion() {
+	const latest = await fetchLatestBaileysVersion();
+	if (latest.isLatest || !version) version = latest.version;
+	versionIsCurrent = latest.isLatest;
+	if (!latest.isLatest) {
+		logger.warn({ err: latest.error, version: version.join('.') }, 'could not fetch the current WhatsApp Web version');
+	}
+}
+
+await refreshVersion();
 
 let sock!: WASocket;
 let stopping = false;
 let pairingRequested = false;
+// Connection attempts that closed since the last open one: the reconnect delay backs off with it.
+let failures = 0;
+
+async function reconnect(code: number | undefined) {
+	// 405 is WhatsApp refusing our client version: ask again even if the last fetch succeeded.
+	if (!versionIsCurrent || code === 405) await refreshVersion();
+	if (!stopping) connect();
+}
 
 function connect() {
 	sock = makeWASocket({
@@ -113,6 +136,7 @@ function connect() {
 	sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
 		if (qr) onQR(qr);
 		if (connection === 'open') {
+			failures = 0;
 			const me = sock.user;
 			if (me?.id) loadNames(userOf(me.id));
 			emit({
@@ -131,9 +155,12 @@ function connect() {
 			emit({ type: 'closed', reason }, () => process.exit(3));
 			return;
 		}
-		// 515 is normal right after linking; anything else is a dropped connection. Reconnect either way.
-		logger.warn({ code }, 'connection closed; reconnecting');
-		setTimeout(connect, code === DisconnectReason.restartRequired ? 0 : 3000);
+		// 515 is normal right after linking; anything else is a dropped connection. Reconnect either
+		// way, backing off from 3s to a minute while it keeps failing.
+		failures++;
+		const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(3000 * 2 ** (failures - 1), 60_000);
+		logger.warn({ code, retryInMs: delay }, 'connection closed; reconnecting');
+		setTimeout(() => void reconnect(code), delay);
 	});
 	sock.ev.on('messages.upsert', ({ messages, type }) => {
 		// 'append' is what WhatsApp queued while we were offline, plus our own sends: neither is new
