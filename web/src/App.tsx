@@ -258,6 +258,12 @@ function Panel({ status }: { status: Status }) {
             New conversation
           </button>
         </div>
+        {toast && (
+          <div key={toast.id} className="toast" role="status">
+            <Icon name="check" size={14} />
+            {toast.text}
+          </div>
+        )}
       </header>
       {error && <p className="error">{error}</p>}
       {leaving && <LogoutModal who={who} onClose={() => setLeaving(false)} />}
@@ -310,12 +316,6 @@ function Panel({ status }: { status: Status }) {
             />
           ))}
         </>
-      )}
-      {toast && (
-        <div key={toast.id} className="toast" role="status">
-          <Icon name="check" size={14} />
-          {toast.text}
-        </div>
       )}
     </main>
   );
