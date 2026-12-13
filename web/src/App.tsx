@@ -212,6 +212,8 @@ function Panel({ status }: { status: Status }) {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const notify = (text: string) => setToast({ id: Date.now(), text });
+
   // save applies a change to the saved conversations and writes them. Saves run one after another,
   // each on top of the last, so cards saved at the same time all stick.
   const save = (change: (cs: Chat[]) => Chat[], done: string) => {
@@ -220,7 +222,7 @@ function Panel({ status }: { status: Status }) {
       await api.save({ chats: next });
       saved.current = next;
       setChats(next);
-      setToast({ id: Date.now(), text: done });
+      notify(done);
     });
     queue.current = run.catch(() => {});
     return run;
@@ -298,7 +300,8 @@ function Panel({ status }: { status: Status }) {
               me={me}
               state={state}
               defaultDir={`${state.chats_dir}/${dirName(c.jid)}`}
-              onSave={(next) => save((cs) => cs.map((x) => (x.jid === c.jid ? next : x)), 'Saved')}
+              onSave={(next) => save((cs) => cs.map((x) => (x.jid === c.jid ? next : x)), 'Changes saved')}
+              onUnchanged={() => notify('No changes')}
               onRemove={() => setRemoving(c)}
               onUnsaved={(u) => {
                 if (u) unsaved.current.add(c.jid);
@@ -695,13 +698,14 @@ function DirInput({ value, placeholder, onChange }: { value: string; placeholder
 // ChatCard shows a conversation folded to its name and main settings. Its header unfolds it to the
 // settings as text and folds it again. The pencil turns them into fields; the check saves the
 // changes and folds the card, the cross drops them and goes back to the text.
-function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsaved }: {
+function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onRemove, onUnsaved }: {
   index: number;
   chat: Chat;
   me: string;
   state: State;
   defaultDir: string;
   onSave: (c: Chat) => Promise<void>;
+  onUnchanged: () => void; // the check was clicked with nothing to save
   onRemove: () => void;
   onUnsaved: (unsaved: boolean) => void;
 }) {
@@ -747,6 +751,8 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
       } finally {
         setBusy(false);
       }
+    } else {
+      onUnchanged();
     }
     setEditing(false);
     setOpen(false);
