@@ -68,10 +68,10 @@ function Who({ chat, me }: { chat: Chat; me: string }) {
   return (
     <>
       <Avatar chat={chat} me={me} />
-      <div className="who">
+      <span className="who">
         <span className="title">{chat.name || chat.jid.split('@')[0]}</span>
         <span className="jid">{chat.jid}</span>
-      </div>
+      </span>
     </>
   );
 }
@@ -623,12 +623,17 @@ function ModelFields({ engine, model, effort, onChange }: {
   );
 }
 
+const defaultPrompt = (chat: Chat, state: State) => (isGroup(chat.jid) ? state.default_prompts.group : state.default_prompts.direct);
+
+// promptOf is the system prompt the chat's agent gets: its own, or the default for its kind.
+const promptOf = (chat: Chat, state: State) => (chat.system_prompt?.trim() ? chat.system_prompt : defaultPrompt(chat, state));
+
 // PromptField edits the chat's system prompt, which the agent gets after the bridge's own fixed
 // instructions: the default for groups or direct chats until it is edited.
 function PromptField({ chat, state, onChange }: { chat: Chat; state: State; onChange: (c: Chat) => void }) {
-  const fallback = isGroup(chat.jid) ? state.default_prompts.group : state.default_prompts.direct;
+  const fallback = defaultPrompt(chat, state);
   const custom = !!chat.system_prompt?.trim();
-  const text = custom ? chat.system_prompt! : fallback;
+  const text = promptOf(chat, state);
   // Back to the exact default text means following the default again.
   const set = (t: string) => onChange(clean({ ...chat, system_prompt: t.trim() === fallback.trim() ? '' : t }));
   return (
@@ -687,8 +692,9 @@ function DirInput({ value, placeholder, onChange }: { value: string; placeholder
   );
 }
 
-// ChatCard shows a conversation folded to its name and main settings. The pencil opens it for
-// editing; the check saves the changes and folds it again, the cross drops them.
+// ChatCard shows a conversation folded to its name and main settings. Its header unfolds it to the
+// settings as text and folds it again. The pencil turns them into fields; the check saves the
+// changes, the cross drops them, and both go back to the text.
 function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsaved }: {
   index: number;
   chat: Chat;
@@ -700,10 +706,11 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
   onUnsaved: (unsaved: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(chat);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const changed = open && JSON.stringify(draft) !== JSON.stringify(chat);
+  const changed = editing && JSON.stringify(draft) !== JSON.stringify(chat);
   const report = useRef(onUnsaved);
   report.current = onUnsaved;
   useEffect(() => {
@@ -714,15 +721,16 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
   const edit = () => {
     setDraft(chat);
     setError('');
+    setEditing(true);
     setOpen(true);
   };
   const done = async () => {
-    if (!changed) return setOpen(false);
+    if (!changed) return setEditing(false);
     setBusy(true);
     setError('');
     try {
       await onSave(draft);
-      setOpen(false);
+      setEditing(false);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -730,15 +738,18 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
     }
   };
   return (
-    <section className={open ? 'card chat open' : 'card chat'} style={{ '--i': index } as CSSProperties}>
+    <section className={`card chat${open ? ' open' : ''}${editing ? ' editing' : ''}`} style={{ '--i': index } as CSSProperties}>
       <div className="head">
-        <Who chat={open ? draft : chat} me={me} />
-        {!open && <Summary chat={chat} />}
+        {/* Folding while editing would hide the changes, so the header waits for the check or the cross. */}
+        <button type="button" className="head-toggle" aria-expanded={open} disabled={editing} onClick={() => setOpen(!open)}>
+          <Who chat={editing ? draft : chat} me={me} />
+          {!open && <Summary chat={chat} />}
+        </button>
         <div className="actions">
           <IconButton icon="trash" label="Remove" tone="danger" onClick={onRemove} />
-          {open ? (
+          {editing ? (
             <>
-              <IconButton icon="x" label="Discard changes" onClick={() => setOpen(false)} disabled={busy} />
+              <IconButton icon="x" label="Discard changes" onClick={() => setEditing(false)} disabled={busy} />
               <IconButton icon="check" label="Save" tone="primary" onClick={done} disabled={busy} />
             </>
           ) : (
@@ -748,12 +759,62 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
       </div>
       <div className="fold" inert={!open}>
         <div>
-          <AgentFields value={draft} defaultDir={defaultDir} onChange={setDraft} />
-          <PromptField chat={draft} state={state} onChange={setDraft} />
-          {error && <p className="error small">Couldn’t save: {error}</p>}
+          <div key={editing ? 'edit' : 'view'} className="mode">
+            {editing ? (
+              <>
+                <AgentFields value={draft} defaultDir={defaultDir} onChange={setDraft} />
+                <PromptField chat={draft} state={state} onChange={setDraft} />
+                {error && <p className="error small">Couldn’t save: {error}</p>}
+              </>
+            ) : (
+              <AgentView chat={chat} state={state} defaultDir={defaultDir} />
+            )}
+          </div>
         </div>
       </div>
     </section>
+  );
+}
+
+// AgentView shows what AgentFields and PromptField edit, as text, laid out like the fields.
+function AgentView({ chat, state, defaultDir }: { chat: Chat; state: State; defaultDir: string }) {
+  const engine = chat.engine || 'claude';
+  const { models } = useModels(engine);
+  const id = chat.model ?? '';
+  const chosen = models?.find((m) => m.id === id) ?? models?.[0];
+  const model = models ? (models.find((m) => m.id === id)?.name ?? id) : id || 'Default model';
+  const effort = chat.effort
+    ? effortName(chat.effort)
+    : chosen?.default_effort
+      ? `Model default (${effortName(chosen.default_effort)})`
+      : 'Model default';
+  const autonomy = chat.autonomy || 'full';
+  return (
+    <>
+      <dl className="grid">
+        <Item label="Engine">{ENGINES[engine] ?? engine}</Item>
+        <Item label="Permissions">{AUTONOMY[autonomy] ?? autonomy}</Item>
+        <Item label="Model">{model}</Item>
+        <Item label="Effort">{effort}</Item>
+        <Item label="Footer">{chat.footer !== false ? <i>Assisted by {engine === 'codex' ? 'Codex' : 'Claude'}</i> : 'Off'}</Item>
+        <Item label="Folder" wide>
+          {chat.workdir || defaultDir}
+        </Item>
+      </dl>
+      <div className="prompt">
+        <span className="label">System prompt</span>
+        <p className="prompt-text">{promptOf(chat, state)}</p>
+      </div>
+    </>
+  );
+}
+
+function Item({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={wide ? 'field wide' : 'field'}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
   );
 }
 
@@ -766,13 +827,13 @@ function Summary({ chat }: { chat: Chat }) {
   const autonomy = chat.autonomy || 'full';
   if (autonomy !== 'full') parts.push(AUTONOMY[autonomy]?.split(' — ')[0] ?? autonomy);
   return (
-    <div className="summary">
+    <span className="summary">
       {parts.map((p) => (
         <span key={p} className="pill">
           {p}
         </span>
       ))}
-    </div>
+    </span>
   );
 }
 
