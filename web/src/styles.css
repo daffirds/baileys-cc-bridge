@@ -25,6 +25,8 @@
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  /* A card unfolding past the window's height brings a scrollbar: keep its room so nothing shifts. */
+  scrollbar-gutter: stable;
 }
 
 :root[data-theme='light'] {
