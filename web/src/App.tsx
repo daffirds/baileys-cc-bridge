@@ -694,7 +694,7 @@ function DirInput({ value, placeholder, onChange }: { value: string; placeholder
 
 // ChatCard shows a conversation folded to its name and main settings. Its header unfolds it to the
 // settings as text and folds it again. The pencil turns them into fields; the check saves the
-// changes, the cross drops them, and both go back to the text.
+// changes and folds the card, the cross drops them and goes back to the text.
 function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsaved }: {
   index: number;
   chat: Chat;
@@ -707,6 +707,9 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  // What the fold holds: the fields stay while a saved card folds, so it shrinks from them
+  // instead of jumping to the shorter text first.
+  const [fields, setFields] = useState(false);
   const [draft, setDraft] = useState(chat);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -722,26 +725,37 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
     setDraft(chat);
     setError('');
     setEditing(true);
+    setFields(true);
     setOpen(true);
   };
+  const discard = () => {
+    setEditing(false);
+    setFields(false);
+  };
+  const toggle = () => {
+    if (!open) setFields(false);
+    setOpen(!open);
+  };
   const done = async () => {
-    if (!changed) return setEditing(false);
-    setBusy(true);
-    setError('');
-    try {
-      await onSave(draft);
-      setEditing(false);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
+    if (changed) {
+      setBusy(true);
+      setError('');
+      try {
+        await onSave(draft);
+      } catch (e) {
+        return setError(message(e));
+      } finally {
+        setBusy(false);
+      }
     }
+    setEditing(false);
+    setOpen(false);
   };
   return (
     <section className={`card chat${open ? ' open' : ''}${editing ? ' editing' : ''}`} style={{ '--i': index } as CSSProperties}>
       <div className="head">
         {/* Folding while editing would hide the changes, so the header waits for the check or the cross. */}
-        <button type="button" className="head-toggle" aria-expanded={open} disabled={editing} onClick={() => setOpen(!open)}>
+        <button type="button" className="head-toggle" aria-expanded={open} disabled={editing} onClick={toggle}>
           <Who chat={editing ? draft : chat} me={me} />
           {!open && <Summary chat={chat} />}
         </button>
@@ -749,7 +763,7 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
           <IconButton icon="trash" label="Remove" tone="danger" onClick={onRemove} />
           {editing ? (
             <>
-              <IconButton icon="x" label="Discard changes" onClick={() => setEditing(false)} disabled={busy} />
+              <IconButton icon="x" label="Discard changes" onClick={discard} disabled={busy} />
               <IconButton icon="check" label="Save" tone="primary" onClick={done} disabled={busy} />
             </>
           ) : (
@@ -757,10 +771,14 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onRemove, onUnsa
           )}
         </div>
       </div>
-      <div className="fold" inert={!open}>
+      <div
+        className="fold"
+        inert={!open}
+        onTransitionEnd={(e) => e.target === e.currentTarget && !open && setFields(false)}
+      >
         <div>
-          <div key={editing ? 'edit' : 'view'} className="mode">
-            {editing ? (
+          <div key={fields ? 'edit' : 'view'} className="mode">
+            {fields ? (
               <>
                 <AgentFields value={draft} defaultDir={defaultDir} onChange={setDraft} />
                 <PromptField chat={draft} state={state} onChange={setDraft} />
