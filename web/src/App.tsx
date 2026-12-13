@@ -697,7 +697,8 @@ function DirInput({ value, placeholder, onChange }: { value: string; placeholder
 
 // ChatCard shows a conversation folded to its name and main settings. Its header unfolds it to the
 // settings as text and folds it again. The pencil turns them into fields; the check saves the
-// changes and folds the card, the cross drops them and goes back to the text.
+// changes, the cross drops them, and both leave the card as the pencil found it: unfolded to the
+// text, or folded.
 function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onRemove, onUnsaved }: {
   index: number;
   chat: Chat;
@@ -711,9 +712,10 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onR
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  // What the fold holds: the fields stay while a saved card folds, so it shrinks from them
-  // instead of jumping to the shorter text first.
+  // What the fold holds: the fields stay while the card folds after editing, so it shrinks from
+  // them instead of jumping to the shorter text first.
   const [fields, setFields] = useState(false);
+  const wasOpen = useRef(false); // whether the pencil found the card unfolded
   const [draft, setDraft] = useState(chat);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -726,15 +728,17 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onR
   useEffect(() => () => report.current(false), []);
 
   const edit = () => {
+    wasOpen.current = open;
     setDraft(chat);
     setError('');
     setEditing(true);
     setFields(true);
     setOpen(true);
   };
-  const discard = () => {
+  const leave = () => {
     setEditing(false);
-    setFields(false);
+    if (wasOpen.current) setFields(false);
+    else setOpen(false);
   };
   const toggle = () => {
     if (!open) setFields(false);
@@ -754,8 +758,7 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onR
     } else {
       onUnchanged();
     }
-    setEditing(false);
-    setOpen(false);
+    leave();
   };
   return (
     <section className={`card chat${open ? ' open' : ''}${editing ? ' editing' : ''}`} style={{ '--i': index } as CSSProperties}>
@@ -769,7 +772,7 @@ function ChatCard({ index, chat, me, state, defaultDir, onSave, onUnchanged, onR
           <IconButton icon="trash" label="Remove" tone="danger" onClick={onRemove} />
           {editing ? (
             <>
-              <IconButton icon="x" label="Discard changes" onClick={discard} disabled={busy} />
+              <IconButton icon="x" label="Discard changes" onClick={leave} disabled={busy} />
               <IconButton icon="check" label="Save" tone="primary" onClick={done} disabled={busy} />
             </>
           ) : (
