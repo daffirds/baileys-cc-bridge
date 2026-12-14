@@ -149,7 +149,8 @@ function connect() {
 			});
 		}
 		if (connection !== 'close' || stopping) return;
-		const code = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+		const err = lastDisconnect?.error as { message?: string; output?: { statusCode?: number }; data?: unknown } | undefined;
+		const code = err?.output?.statusCode;
 		if (code === DisconnectReason.loggedOut || code === DisconnectReason.forbidden) {
 			const reason = code === DisconnectReason.loggedOut ? 'logged_out' : 'forbidden';
 			emit({ type: 'closed', reason }, () => process.exit(3));
@@ -159,7 +160,9 @@ function connect() {
 		// way, backing off from 3s to a minute while it keeps failing.
 		failures++;
 		const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(3000 * 2 ** (failures - 1), 60_000);
-		logger.warn({ code, retryInMs: delay }, 'connection closed; reconnecting');
+		// Baileys folds several causes into one code (500 is any unexplained failure): keep WhatsApp's
+		// own reason and details.
+		logger.warn({ code, reason: err?.message, detail: err?.data, retryInMs: delay }, 'connection closed; reconnecting');
 		setTimeout(() => void reconnect(code), delay);
 	});
 	sock.ev.on('messages.upsert', ({ messages, type }) => {
