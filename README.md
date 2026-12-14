@@ -38,7 +38,8 @@ Claude Code or Codex session.
 
 ## Get started
 
-You need macOS, Node 22.18+, and Claude Code and/or Codex installed and logged in.
+You need macOS, Node 22.18+, and Claude Code and/or Codex installed and logged in. For the browser,
+connect Claude in Chrome to Claude Code once (`claude --chrome`).
 
 > [!TIP]
 > _Run this on your always-on Mac mini server._
