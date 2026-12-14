@@ -37,16 +37,30 @@ func (Engine) Start(_ context.Context, spec engine.Spec) (_ engine.Session, err 
 			_ = os.RemoveAll(dir)
 		}
 	}()
+	servers := map[string]any{spec.MCP.Name: map[string]any{"type": "http", "url": spec.MCP.URL}}
+	help := helpText(spec.Binary)
+	// Claude in Chrome lets the agent use the browser, signed in as the owner. The CLI's own
+	// --chrome only survives a fresh start, so it is the fallback when the relay can't start.
+	chromeFlag := false
+	relay, rerr := startChrome(spec)
+	if rerr != nil {
+		chromeFlag = strings.Contains(help, "--chrome")
+		spec.Log.Warn("Claude in Chrome relay unavailable", "err", rerr, "fallback", chromeFlag)
+	} else {
+		servers[chromeServerName] = map[string]any{"type": "http", "url": relay.URL}
+		defer func() {
+			if err != nil {
+				relay.Close()
+			}
+		}()
+	}
 	mcpFile := filepath.Join(dir, "mcp.json")
-	mcpCfg, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{
-		spec.MCP.Name: map[string]any{"type": "http", "url": spec.MCP.URL},
-	}}, "", "  ")
+	mcpCfg, _ := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
 	if err := os.WriteFile(mcpFile, mcpCfg, 0o600); err != nil {
 		return nil, err
 	}
 
 	// Valued flags use the --flag=value form so a value can never be parsed as another flag.
-	help := helpText(spec.Binary)
 	args := []string{"-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose"}
 	if strings.Contains(help, "--append-system-prompt-file") {
 		promptFile := filepath.Join(dir, "system-prompt.md")
@@ -59,9 +73,7 @@ func (Engine) Start(_ context.Context, spec engine.Spec) (_ engine.Session, err 
 	}
 	// The WhatsApp tools are pre-approved: they must never wait for a permission prompt.
 	args = append(args, "--mcp-config="+mcpFile, "--allowedTools=mcp__"+spec.MCP.Name)
-	// Claude in Chrome lets the agent use the browser, signed in as the owner. Print mode only turns
-	// it on when asked. Without Chrome the session still runs; the agent is told it has no browser.
-	if strings.Contains(help, "--chrome") {
+	if chromeFlag {
 		args = append(args, "--chrome")
 	}
 	switch spec.Autonomy {
@@ -126,6 +138,9 @@ func (Engine) Start(_ context.Context, spec engine.Spec) (_ engine.Session, err 
 		<-readDone // stdout must be drained before Wait closes it
 		if err := cmd.Wait(); err != nil {
 			s.setErr(fmt.Errorf("claude exited: %w%s", err, s.stderr.Suffix()))
+		}
+		if relay != nil {
+			relay.Close()
 		}
 		_ = os.RemoveAll(dir)
 		s.mu.Lock()
