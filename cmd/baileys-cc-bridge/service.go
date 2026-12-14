@@ -58,9 +58,16 @@ func runInstall(ctx context.Context, args []string) error {
 		return err
 	}
 
-	// Replace a previous install, then start it.
+	// Replace a previous install, then start it. bootout returns before the old bridge has stopped
+	// its agents, and bootstrap fails until it has.
 	started := time.Now()
-	_ = exec.Command("launchctl", "bootout", launchDomain()+"/"+serviceLabel).Run()
+	target := launchDomain() + "/" + serviceLabel
+	_ = exec.Command("launchctl", "bootout", target).Run()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		if exec.Command("launchctl", "print", target).Run() != nil {
+			break
+		}
+	}
 	if out, err := exec.Command("launchctl", "bootstrap", launchDomain(), plistPath()).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
 	}
