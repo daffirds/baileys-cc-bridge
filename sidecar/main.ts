@@ -19,7 +19,7 @@ import makeWASocket, {
 	Browsers,
 	DisconnectReason,
 	downloadMediaMessage,
-	fetchLatestBaileysVersion,
+	fetchLatestWaWebVersion,
 	getContentType,
 	isJidBroadcast,
 	isJidGroup,
@@ -83,14 +83,15 @@ const emit = (msg: Json, then?: () => void) => {
 
 const { state, saveCreds } = await useMultiFileAuthState(opts.auth);
 // The WhatsApp Web version a Baileys release ships with goes stale, and WhatsApp refuses a stale one
-// with 405. So ask for the current one. A failed fetch (offline at boot, or the file moved upstream)
-// falls back to the bundled version, and is retried before every reconnect until one succeeds: a
-// single failure must not pin a refused version for as long as the process runs.
+// with 405. So ask web.whatsapp.com for the live one: Baileys' own master constant can lag behind it
+// for days. A failed fetch (offline at boot) falls back to the bundled version, and is retried before
+// every reconnect until one succeeds: a single failure must not pin a refused version for as long as
+// the process runs.
 let version: WAVersion | undefined;
 let versionIsCurrent = false;
 
 async function refreshVersion() {
-	const latest = await fetchLatestBaileysVersion();
+	const latest = await fetchLatestWaWebVersion();
 	if (latest.isLatest || !version) version = latest.version;
 	versionIsCurrent = latest.isLatest;
 	if (!latest.isLatest) {
