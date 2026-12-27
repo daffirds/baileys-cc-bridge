@@ -21,6 +21,7 @@ type Sender interface {
 	SendText(ctx context.Context, chat, text string, o whatsapp.TextOptions) (string, error)
 	SendMedia(ctx context.Context, chat string, m whatsapp.OutMedia) (string, error)
 	EditMessage(ctx context.Context, chat, id, text string) (string, error)
+	UnsendMessage(ctx context.Context, chat, id string) (string, error)
 	React(ctx context.Context, id, emoji string) (string, error)
 	ChatInfo(ctx context.Context, chat string) (*whatsapp.ChatInfo, error)
 }
@@ -63,6 +64,7 @@ func newServer(b *Binding) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "send_sticker",
 		Description: "Send an image (PNG, JPEG, WebP, GIF) as a sticker."}, b.sendSticker)
 	mcp.AddTool(s, &mcp.Tool{Name: "edit_message", Description: "Replace a recent bridge text using its original send_message ID. Supply the full new text without the footer."}, b.editMessage)
+	mcp.AddTool(s, &mcp.Tool{Name: "unsend_message", Description: "Request deletion for everyone using the original ID returned by send_message, send_file or send_sticker."}, b.unsendMessage)
 	mcp.AddTool(s, &mcp.Tool{Name: "react",
 		Description: "React to a message with an emoji (default: the latest message in this chat). Empty emoji removes your reaction."}, b.react)
 	mcp.AddTool(s, &mcp.Tool{Name: "chat_info",
@@ -105,6 +107,30 @@ func (b *Binding) editMessage(ctx context.Context, _ *mcp.CallToolRequest, in ed
 	b.Sent(chat, id, "")
 	b.Sent(chat, in.ID, in.Text)
 	return text("Edit requested for %s.", in.ID)
+}
+
+type unsendMessageIn struct {
+	ID string `json:"id"`
+
+	Chat string `json:"chat,omitempty" jsonschema:"whitelisted chat of the original message; default: this chat"`
+}
+
+func (b *Binding) unsendMessage(ctx context.Context, _ *mcp.CallToolRequest, in unsendMessageIn) (*mcp.CallToolResult, any, error) {
+	if strings.TrimSpace(in.ID) == "" {
+		return nil, nil, errors.New("message id is empty")
+	}
+
+	chat, err := b.target(in.Chat)
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := b.WA.UnsendMessage(ctx, chat, in.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.Sent(chat, id, "")
+	b.Sent(chat, in.ID, "[unsent]")
+	return text("Deletion for everyone requested for %s.", in.ID)
 }
 
 type messageIn struct {

@@ -101,3 +101,9 @@ func (c *Client) EditMessage(ctx context.Context, chat, id, text string) (string
 	err := c.Call(ctx, "edit_message", map[string]string{"chat": chat, "id": id, "text": text}, &res)
 	return res.ID, err
 }
+
+func (c *Client) UnsendMessage(ctx context.Context, chat, id string) (string, error) {
+	var res sent
+	err := c.Call(ctx, "unsend_message", map[string]string{"chat": chat, "id": id}, &res)
+	return res.ID, err
+}

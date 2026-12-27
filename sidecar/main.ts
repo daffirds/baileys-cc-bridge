@@ -6,7 +6,7 @@
 //            {"type":"ready","me":{"id":"…","lid":"…","name":"…"}}  {"type":"closed","reason":"…"}
 //            {"type":"message","message":{…}}  (see Incoming)
 // Requests:  {"id":1,"method":"send_text","params":{…}}
-//            (methods: send_text, send_media, edit_message, react, chat_info, download, chats, logout)
+//            (methods: send_text, send_media, edit_message, unsend_message, react, chat_info, download, chats, logout)
 // Responses: {"type":"response","id":1,"result":{…}}  or  {"type":"response","id":1,"error":"…"}
 
 import { createDecipheriv, hkdfSync } from 'node:crypto';
@@ -504,7 +504,7 @@ function original(chat: unknown, id: unknown) {
 async function send(chat: unknown, content: AnyMessageContent, options?: MiscMessageGenerationOptions) {
 	const sent = await sock.sendMessage(String(chat), content, options);
 	if (!sent?.key.id) throw new Error('WhatsApp returned no message ID');
-	if (!('react' in content || 'edit' in content)) {
+	if (!('react' in content || 'edit' in content || 'delete' in content)) {
 		outgoing.set(sent.key.id, { key: sent.key, text: 'text' in content });
 		if (outgoing.size > 2000) outgoing.delete(outgoing.keys().next().value!);
 	}
@@ -601,6 +601,12 @@ const methods: Record<string, (params: Json) => Promise<unknown>> = {
 		const result = await send(chat, { text: String(text), edit: target.key });
 		const cached = recent.get(String(id));
 		if (cached) cached.message = { conversation: String(text) };
+		return result;
+	},
+	async unsend_message({ chat, id }) {
+		const result = await send(chat, { delete: original(chat, id).key });
+		outgoing.delete(String(id));
+		recent.delete(String(id));
 		return result;
 	},
 	// A reaction on a recent message; an empty emoji takes ours off.

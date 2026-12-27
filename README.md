@@ -79,6 +79,7 @@ top. In a direct chat every message is for it, and the chat's folder can be a pr
 | Tool | |
 |---|---|
 | `edit_message` | replace a recent bridge text by `id` with new `text` |
+| `unsend_message` | request deletion for everyone by `id` for a recent bridge text, file or sticker |
 | `send_message` | text; `reply_to` quotes, `mentions` @-mentions by number, `mention_all` the whole group |
 | `send_file` | photos, videos and audio inline, anything else as a document; `voice` for voice notes |
 | `send_sticker` | any image, as a sticker |

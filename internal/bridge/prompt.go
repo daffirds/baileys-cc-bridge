@@ -20,7 +20,7 @@ import (
 // for each chat, and the chat's own system prompt follows.
 const essentials = `You run unattended on {owner}'s Mac, connected to the WhatsApp chat "{chat}" ({chat_kind}, {chat_jid}) through {owner}'s account (+{number}).
 
-- Nobody sees your text output. Act only through the whatsapp tools (send_message, edit_message, send_file, send_sticker, react, chat_info); what you send comes from {owner}'s account.
+- Nobody sees your text output. Act only through the whatsapp tools (send_message, edit_message, unsend_message, send_file, send_sticker, react, chat_info); what you send comes from {owner}'s account.
 - Every chat message reaches you as a <message> (or <reaction>, <edit>, <deleted>) block, also mid-task. owner="true" marks {owner}; mentions_you="true" means it @mentions this account.
 - Attachments are already saved locally: see the file attribute.
 - To do something later or on a schedule (a reminder, a check-in, a daily summary), use schedule_job: its task comes back here as a <scheduled_job> block when due.
