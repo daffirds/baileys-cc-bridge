@@ -20,6 +20,7 @@ import (
 type Sender interface {
 	SendText(ctx context.Context, chat, text string, o whatsapp.TextOptions) (string, error)
 	SendMedia(ctx context.Context, chat string, m whatsapp.OutMedia) (string, error)
+	EditMessage(ctx context.Context, chat, id, text string) (string, error)
 	React(ctx context.Context, id, emoji string) (string, error)
 	ChatInfo(ctx context.Context, chat string) (*whatsapp.ChatInfo, error)
 }
@@ -61,6 +62,7 @@ func newServer(b *Binding) *mcp.Server {
 		Description: "Send a local file. JPEG/PNG photos, MP4 videos and audio show inline; anything else goes as a document."}, b.sendFile)
 	mcp.AddTool(s, &mcp.Tool{Name: "send_sticker",
 		Description: "Send an image (PNG, JPEG, WebP, GIF) as a sticker."}, b.sendSticker)
+	mcp.AddTool(s, &mcp.Tool{Name: "edit_message", Description: "Replace a recent bridge text using its original send_message ID. Supply the full new text without the footer."}, b.editMessage)
 	mcp.AddTool(s, &mcp.Tool{Name: "react",
 		Description: "React to a message with an emoji (default: the latest message in this chat). Empty emoji removes your reaction."}, b.react)
 	mcp.AddTool(s, &mcp.Tool{Name: "chat_info",
@@ -77,6 +79,32 @@ func newServer(b *Binding) *mcp.Server {
 
 func text(format string, args ...any) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, args...)}}}, nil, nil
+}
+
+type editMessageIn struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Chat string `json:"chat,omitempty" jsonschema:"whitelisted chat of the original message; default: this chat"`
+}
+
+func (b *Binding) editMessage(ctx context.Context, _ *mcp.CallToolRequest, in editMessageIn) (*mcp.CallToolResult, any, error) {
+	if strings.TrimSpace(in.ID) == "" {
+		return nil, nil, errors.New("message id is empty")
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return nil, nil, errors.New("text is empty")
+	}
+	chat, err := b.target(in.Chat)
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := b.WA.EditMessage(ctx, chat, in.ID, b.sign(in.Text))
+	if err != nil {
+		return nil, nil, err
+	}
+	b.Sent(chat, id, "")
+	b.Sent(chat, in.ID, in.Text)
+	return text("Edit requested for %s.", in.ID)
 }
 
 type messageIn struct {

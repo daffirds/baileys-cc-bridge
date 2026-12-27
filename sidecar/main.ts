@@ -6,7 +6,7 @@
 //            {"type":"ready","me":{"id":"…","lid":"…","name":"…"}}  {"type":"closed","reason":"…"}
 //            {"type":"message","message":{…}}  (see Incoming)
 // Requests:  {"id":1,"method":"send_text","params":{…}}
-//            (methods: send_text, send_media, react, chat_info, download, chats, logout)
+//            (methods: send_text, send_media, edit_message, react, chat_info, download, chats, logout)
 // Responses: {"type":"response","id":1,"result":{…}}  or  {"type":"response","id":1,"error":"…"}
 
 import { createDecipheriv, hkdfSync } from 'node:crypto';
@@ -490,8 +490,24 @@ function quoting(replyTo: unknown): MiscMessageGenerationOptions | undefined {
 	return { quoted };
 }
 
+// Keep original keys separate from inbound messages, including linked-device sends.
+const outgoing = new Map<string, { key: WAMessage['key']; text: boolean }>();
+
+function original(chat: unknown, id: unknown) {
+	const target = outgoing.get(String(id));
+	if (!target || target.key.remoteJid !== chat || !target.key.fromMe) {
+		throw new Error('expected a recent bridge message ID from this chat');
+	}
+	return target;
+}
+
 async function send(chat: unknown, content: AnyMessageContent, options?: MiscMessageGenerationOptions) {
 	const sent = await sock.sendMessage(String(chat), content, options);
+	if (!sent?.key.id) throw new Error('WhatsApp returned no message ID');
+	if (!('react' in content || 'edit' in content)) {
+		outgoing.set(sent.key.id, { key: sent.key, text: 'text' in content });
+		if (outgoing.size > 2000) outgoing.delete(outgoing.keys().next().value!);
+	}
 	remember(sent);
 	return { id: sent?.key.id };
 }
@@ -578,6 +594,14 @@ const methods: Record<string, (params: Json) => Promise<unknown>> = {
 				};
 		}
 		return send(chat, content, quoting(reply_to));
+	},
+	async edit_message({ chat, id, text }) {
+		const target = original(chat, id);
+		if (!target.text) throw new Error('only text messages can be edited');
+		const result = await send(chat, { text: String(text), edit: target.key });
+		const cached = recent.get(String(id));
+		if (cached) cached.message = { conversation: String(text) };
+		return result;
 	},
 	// A reaction on a recent message; an empty emoji takes ours off.
 	async react({ id, emoji }) {

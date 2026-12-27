@@ -95,3 +95,9 @@ func Classify(path string) (kind, mimetype string, err error) {
 	}
 	return KindDocument, base, nil
 }
+
+func (c *Client) EditMessage(ctx context.Context, chat, id, text string) (string, error) {
+	var res sent
+	err := c.Call(ctx, "edit_message", map[string]string{"chat": chat, "id": id, "text": text}, &res)
+	return res.ID, err
+}
