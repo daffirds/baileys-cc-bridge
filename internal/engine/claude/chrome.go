@@ -101,7 +101,11 @@ func (c *chrome) sync(ctx context.Context) error {
 	for _, t := range tools {
 		name := t.Name
 		c.srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return c.cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: req.Params.Arguments})
+			args, err := inlineUploads(name, req.Params.Arguments)
+			if err != nil {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+			}
+			return c.cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		})
 		c.tools = append(c.tools, name)
 	}
