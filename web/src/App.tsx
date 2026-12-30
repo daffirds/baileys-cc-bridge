@@ -358,7 +358,7 @@ function Panel({ account, shown, switcher }: { account: Account; shown: boolean;
           <EngineStatus />
           {shown && <ThemeToggle />}
           <button type="button" className="ghost" onClick={() => setLeaving(true)}>
-            <Icon name="logout" size={16} />
+            <Icon name="trash" size={16} />
             Remove number
           </button>
           <button type="button" className="primary" disabled={!chats} onClick={() => setAdding(true)}>
