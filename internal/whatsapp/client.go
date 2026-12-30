@@ -12,42 +12,18 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/daffirds/baileys-cc-bridge/internal/app"
 	"github.com/daffirds/baileys-cc-bridge/internal/proc"
 )
 
 // ErrClosed is returned by calls made after the sidecar exited.
 var ErrClosed = errors.New("whatsapp sidecar is not running")
 
-// AuthDir holds the Baileys credentials of the linked device.
-func AuthDir() string { return filepath.Join(app.Home(), "auth") }
-
-// Linked returns the phone number this Mac is linked to, read from the saved credentials.
-func Linked() (number string, ok bool) {
-	b, err := os.ReadFile(filepath.Join(AuthDir(), "creds.json"))
-	if err != nil {
-		return "", false
-	}
-	var creds struct {
-		Me *struct {
-			ID string `json:"id"`
-		} `json:"me"`
-	}
-	if json.Unmarshal(b, &creds) != nil || creds.Me == nil || creds.Me.ID == "" {
-		return "", false
-	}
-	number, _, _ = strings.Cut(creds.Me.ID, "@")
-	number, _, _ = strings.Cut(number, ":")
-	return number, true
-}
-
 type Options struct {
+	ID    string // the link to connect as (Link.ID, or a FreeID to link a number)
 	Phone string // link with a pairing code for this number instead of a QR code (login only)
 	Debug bool   // the sidecar logs at debug level
 	Log   *slog.Logger
@@ -93,18 +69,8 @@ type response struct {
 }
 
 // Start installs the sidecar if needed and starts it. It connects to WhatsApp on its own; watch
-// Events for "ready" (or "qr" when this Mac is not linked yet). Only one process at a time may be
-// connected: Start fails with ErrBusy while another holds the connection.
-func Start(ctx context.Context, o Options) (c *Client, err error) {
-	lock, err := lockConnection()
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			lock.Close()
-		}
-	}()
+// Events for "ready" (or "qr" while o.ID has no number yet). The process must hold the Lock.
+func Start(ctx context.Context, o Options) (*Client, error) {
 	dir, err := install(ctx, o.Log)
 	if err != nil {
 		return nil, err
@@ -113,10 +79,10 @@ func Start(ctx context.Context, o Options) (c *Client, err error) {
 	if err != nil {
 		return nil, errors.New("node not found: install Node.js 22.18 or newer (brew install node)")
 	}
-	if err := os.MkdirAll(AuthDir(), 0o700); err != nil {
+	if err := os.MkdirAll(AuthDir(o.ID), 0o700); err != nil {
 		return nil, err
 	}
-	args := []string{"main.ts", "--auth", AuthDir()}
+	args := []string{"main.ts", "--auth", AuthDir(o.ID)}
 	if o.Phone != "" {
 		args = append(args, "--phone", o.Phone)
 	}
@@ -137,7 +103,7 @@ func Start(ctx context.Context, o Options) (c *Client, err error) {
 	if err != nil {
 		return nil, err
 	}
-	c = &Client{
+	c := &Client{
 		log:     o.Log,
 		stdin:   stdin,
 		pending: map[int64]chan response{},
@@ -154,7 +120,6 @@ func Start(ctx context.Context, o Options) (c *Client, err error) {
 	go func() {
 		reads.Wait() // the pipes must be drained before Wait closes them
 		err := cmd.Wait()
-		lock.Close()
 		c.mu.Lock()
 		c.closed, c.err = true, err
 		for id, ch := range c.pending {

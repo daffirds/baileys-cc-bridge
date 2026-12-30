@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { api, type Agent, type Chat, type EngineHealth, type Group, type Model, type Person, type State, type Status } from './api';
+import { api, type Account, type Agent, type Chat, type EngineHealth, type Group, type Model, type Person, type State } from './api';
 import { Icon, type IconName } from './icons';
 import { ThemeToggle } from './theme';
 
@@ -92,42 +92,151 @@ function Option({ chat, me, label, detail, onPick }: { chat: Chat; me: string; l
 // Mirrors the Go side: the directory name a chat's files live under.
 const dirName = (jid: string) => jid.replace(/[^A-Za-z0-9.-]/g, '_');
 
-// App follows where WhatsApp stands: a QR code to scan while no number is linked, the editor once
-// one is. A logout or a new link switches the page by itself.
-export function App() {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let alive = true;
-    const tick = () =>
-      api.status().then(
-        (s) => alive && (setStatus(s), setError('')),
-        (e) => alive && setError(message(e)),
-      );
-    tick();
-    const t = setInterval(tick, 2000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, []);
+const PICKED = 'account'; // the number shown last, which this browser remembers
 
-  if (!status) {
+function lastPicked(): string {
+  try {
+    return localStorage.getItem(PICKED) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+// App follows where each number stands and shows one of them: a QR code to scan while it is being
+// linked, the editor once it is. A logout or a new link switches the page by itself.
+export function App() {
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [error, setError] = useState('');
+  const [picked, setPicked] = useState(lastPicked);
+  const refresh = useCallback(
+    () =>
+      api.accounts().then(
+        (r) => (setAccounts(r.accounts), setError('')),
+        (e) => setError(message(e)),
+      ),
+    [],
+  );
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 2000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  if (!accounts?.length) {
     return <main className="page">{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</main>;
   }
-  if (status.state === 'connected' && status.number) {
-    return <Panel key={status.number} status={status} />;
-  }
+  const pick = (id: string) => {
+    setPicked(id);
+    try {
+      localStorage.setItem(PICKED, id);
+    } catch {
+      // Not remembered; it still switches.
+    }
+  };
+  const add = async () => {
+    try {
+      const { id } = await api.addAccount();
+      await refresh();
+      pick(id);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const shown = accounts.find((a) => a.id === picked) ?? accounts[0];
+  const switcher = <Switcher accounts={accounts} shown={shown} onPick={pick} onAdd={add} />;
+  const linked = accounts.filter((a) => a.state === 'connected' && a.number);
   return (
-    <main className="page">
-      <header className="top">
-        <Brand />
-        <ThemeToggle />
-      </header>
-      <Linking status={status} />
-      {error && <p className="error">{error}</p>}
-    </main>
+    <>
+      {/* The other numbers' panels stay, hidden, so changes not saved yet survive a switch. */}
+      {linked.map((a) => (
+        <Panel key={`${a.id} ${a.number}`} account={a} shown={a === shown} switcher={switcher} />
+      ))}
+      {!linked.includes(shown) && (
+        <main className="page">
+          <header className="top">
+            <Brand>{switcher}</Brand>
+            <ThemeToggle />
+          </header>
+          <Linking key={shown.id} account={shown} onCancel={accounts.length > 1 ? () => api.removeAccount(shown.id).then(refresh) : undefined} />
+        </main>
+      )}
+      {error && (
+        <div className="page">
+          <p className="error">{error}</p>
+        </div>
+      )}
+    </>
   );
+}
+
+const accountName = (a: Account) => a.me?.name || (a.number ? `+${a.number}` : 'New number');
+
+// Switcher names the number shown, and opens the list of them to show another or link one more.
+function Switcher({ accounts, shown, onPick, onAdd }: {
+  accounts: Account[];
+  shown: Account;
+  onPick: (id: string) => void;
+  onAdd: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  if (!shown.number && accounts.length === 1) return null; // the first number is being linked
+  const choose = (then: () => void) => () => {
+    setOpen(false);
+    then();
+  };
+  const linking = accounts.some((a) => !a.number);
+  return (
+    <div className="switcher" ref={root}>
+      <button type="button" className="account" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Dot account={shown} />
+        <span className="account-name">
+          <b>{accountName(shown)}</b>
+          {shown.me?.name && ` · +${shown.number}`}
+        </span>
+        <Icon name="chevron" size={14} />
+      </button>
+      {open && (
+        <div className="popover accounts">
+          <ul className="options">
+            {accounts.map((a) => (
+              <li key={a.id}>
+                <button type="button" aria-current={a === shown} onClick={choose(() => onPick(a.id))}>
+                  <Dot account={a} />
+                  <span className="option-name">{accountName(a)}</span>
+                  {a.me?.name && <span className="option-detail">+{a.number}</span>}
+                </button>
+              </li>
+            ))}
+            {!linking && (
+              <li>
+                <button type="button" onClick={choose(onAdd)}>
+                  <Icon name="plus" size={14} />
+                  <span className="option-name">Add number</span>
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dot({ account }: { account: Account }) {
+  return <span className={account.state === 'connected' ? 'dot' : 'dot off'} />;
 }
 
 function Brand({ children }: { children?: ReactNode }) {
@@ -144,16 +253,24 @@ function Brand({ children }: { children?: ReactNode }) {
   );
 }
 
-function Linking({ status }: { status: Status }) {
-  if (status.state === 'logging_out') {
+function Linking({ account, onCancel }: { account: Account; onCancel?: () => Promise<void> }) {
+  const [error, setError] = useState('');
+  const problem = error || account.error;
+  const cancel = onCancel && !account.number && (
+    <button type="button" onClick={() => onCancel().catch((e) => setError(message(e)))}>
+      Cancel
+    </button>
+  );
+  if (account.state === 'logging_out') {
     return <section className="card center muted">Logging out…</section>;
   }
-  if (status.state === 'linking' && status.qr) {
+  if (account.state === 'linking' && account.qr) {
     return (
       <section className="card center linking">
         <h2>Link your AI's number</h2>
         <p className="muted">Scan with the WhatsApp number people will message. Claude or Codex answers from it.</p>
-        <img className="qr" src={status.qr} alt="QR code to link WhatsApp" />
+        {problem && <p className="error small">{problem}</p>}
+        <img className="qr" src={account.qr} alt="QR code to link WhatsApp" />
         <ol className="steps">
           <li>Open WhatsApp on that phone</li>
           <li>
@@ -161,20 +278,23 @@ function Linking({ status }: { status: Status }) {
           </li>
           <li>Point it at this code. It refreshes by itself.</li>
         </ol>
+        {cancel}
       </section>
     );
   }
   return (
     <section className="card center">
       <p className="muted">Connecting to WhatsApp…</p>
-      {status.error && <p className="error small">{status.error}</p>}
+      {problem && <p className="error small">{problem}</p>}
+      {cancel}
     </section>
   );
 }
 
 // Panel lists the linked number's conversations. A card opens with its pencil and saves with its
 // check; adding and removing a conversation save at once.
-function Panel({ status }: { status: Status }) {
+function Panel({ account, shown, switcher }: { account: Account; shown: boolean; switcher: ReactNode }) {
+  const { id } = account;
   const [state, setState] = useState<State | null>(null);
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [error, setError] = useState('');
@@ -187,7 +307,7 @@ function Panel({ status }: { status: Status }) {
   const unsaved = useRef(new Set<string>()); // open cards with changes
 
   useEffect(() => {
-    api.state().then(
+    api.state(id).then(
       (s) => {
         saved.current = s.config.chats ?? [];
         setState(s);
@@ -195,7 +315,7 @@ function Panel({ status }: { status: Status }) {
       },
       (e) => setError(message(e)),
     );
-  }, []);
+  }, [id]);
 
   // Leaving with a change not saved yet asks first.
   useEffect(() => {
@@ -219,7 +339,7 @@ function Panel({ status }: { status: Status }) {
   const save = (change: (cs: Chat[]) => Chat[], done: string) => {
     const run = queue.current.then(async () => {
       const next = change(saved.current);
-      await api.save({ chats: next });
+      await api.save(id, { chats: next });
       saved.current = next;
       setChats(next);
       notify(done);
@@ -228,27 +348,16 @@ function Panel({ status }: { status: Status }) {
     return run;
   };
 
-  const me = status.me?.id ?? '';
-  const who = status.me?.name ? `${status.me.name} · +${status.number}` : `+${status.number}`;
+  const me = account.me?.id ?? '';
+  const who = account.me?.name ? `${account.me.name} · +${account.number}` : `+${account.number}`;
 
   return (
-    <main className="page">
+    <main className="page" hidden={!shown}>
       <header className="top">
-        <Brand>
-          <p className="account">
-            <span className="dot" />
-            {status.me?.name ? (
-              <span>
-                <b>{status.me.name}</b> · +{status.number}
-              </span>
-            ) : (
-              <b>+{status.number}</b>
-            )}
-          </p>
-        </Brand>
+        <Brand>{shown && switcher}</Brand>
         <div className="row">
           <EngineStatus />
-          <ThemeToggle />
+          {shown && <ThemeToggle />}
           <button type="button" className="ghost" onClick={() => setLeaving(true)}>
             <Icon name="logout" size={16} />
             Log out
@@ -266,7 +375,7 @@ function Panel({ status }: { status: Status }) {
         )}
       </header>
       {error && <p className="error">{error}</p>}
-      {leaving && <LogoutModal who={who} onClose={() => setLeaving(false)} />}
+      {leaving && <LogoutModal id={id} who={who} onClose={() => setLeaving(false)} />}
       {removing && (
         <RemoveModal
           chat={removing}
@@ -276,6 +385,7 @@ function Panel({ status }: { status: Status }) {
       )}
       {adding && state && chats && (
         <AddChatModal
+          account={id}
           me={me}
           state={state}
           existing={chats}
@@ -441,14 +551,14 @@ function RemoveModal({ chat, onRemove, onClose }: { chat: Chat; onRemove: () => 
   );
 }
 
-function LogoutModal({ who, onClose }: { who: string; onClose: () => void }) {
+function LogoutModal({ id, who, onClose }: { id: string; who: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const logout = async () => {
     setBusy(true);
     setError('');
     try {
-      await api.logout(); // the page switches to the QR code once the bridge has let go
+      await api.removeAccount(id); // the page moves on once the bridge has let go
     } catch (e) {
       setError(message(e));
       setBusy(false);
@@ -880,7 +990,8 @@ function IconButton({ icon, label, tone, onClick, disabled }: {
 
 // AddChatModal adds a chat in three steps: group or direct message, which one, then its agent and
 // system prompt.
-function AddChatModal({ me, state, existing, onAdd, onClose }: {
+function AddChatModal({ account, me, state, existing, onAdd, onClose }: {
+  account: string;
   me: string;
   state: State;
   existing: Chat[];
@@ -939,8 +1050,8 @@ function AddChatModal({ me, state, existing, onAdd, onClose }: {
             </button>
           </div>
         )}
-        {step === 'group' && <GroupPicker have={have} onPick={pick} onBack={() => setStep('kind')} />}
-        {step === 'person' && <PersonPicker me={me} have={have} onPick={pick} onBack={() => setStep('kind')} />}
+        {step === 'group' && <GroupPicker account={account} have={have} onPick={pick} onBack={() => setStep('kind')} />}
+        {step === 'person' && <PersonPicker account={account} me={me} have={have} onPick={pick} onBack={() => setStep('kind')} />}
         {step === 'agent' && chat && (
           <>
             <div className="row head">
@@ -964,18 +1075,18 @@ function AddChatModal({ me, state, existing, onAdd, onClose }: {
   );
 }
 
-function GroupPicker({ have, onPick, onBack }: { have: Set<string>; onPick: (c: Chat) => void; onBack: () => void }) {
+function GroupPicker({ account, have, onPick, onBack }: { account: string; have: Set<string>; onPick: (c: Chat) => void; onBack: () => void }) {
   const [q, setQ] = useState('');
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [err, setErr] = useState('');
   const load = () => {
     setErr('');
-    api.groups().then(
+    api.groups(account).then(
       (r) => setGroups(r.groups),
       (e) => setErr(message(e)),
     );
   };
-  useEffect(load, []);
+  useEffect(load, [account]);
   const needle = q.trim().toLowerCase();
   const list = (groups ?? []).filter((g) => !have.has(g.jid) && g.name.toLowerCase().includes(needle));
   return (
@@ -1008,15 +1119,15 @@ function GroupPicker({ have, onPick, onBack }: { have: Set<string>; onPick: (c: 
   );
 }
 
-function PersonPicker({ me, have, onPick, onBack }: { me: string; have: Set<string>; onPick: (c: Chat) => void; onBack: () => void }) {
+function PersonPicker({ account, me, have, onPick, onBack }: { account: string; me: string; have: Set<string>; onPick: (c: Chat) => void; onBack: () => void }) {
   const [q, setQ] = useState('');
   const [people, setPeople] = useState<Person[] | null>(null);
   useEffect(() => {
-    api.people().then(
+    api.people(account).then(
       (r) => setPeople(r.people),
       () => setPeople([]),
     );
-  }, []);
+  }, [account]);
   const needle = q.trim().toLowerCase();
   const digits = q.replace(/[\s+\-().]/g, '');
   const number = /^\d{7,15}$/.test(digits) ? digits : '';

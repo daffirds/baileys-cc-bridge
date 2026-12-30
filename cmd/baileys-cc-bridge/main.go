@@ -24,8 +24,8 @@ var commands = []command{
 	{"ui", "Open the running bridge's panel: link WhatsApp, pick chats, engines and folders", runUI},
 	{"install", "Run the bridge in the background: starts at login, restarts if it crashes", runInstall},
 	{"uninstall", "Stop running the bridge in the background", runUninstall},
-	{"login", "Link this Mac to your WhatsApp account (QR code, or -phone for a pairing code)", runLogin},
-	{"logout", "Unlink this Mac and delete its WhatsApp credentials", runLogout},
+	{"login", "Link this Mac to a WhatsApp number, or to one more (QR code, or -phone for a pairing code)", runLogin},
+	{"logout", "Unlink a number and delete its WhatsApp credentials", runLogout},
 	{"chats", "List your groups and your own JID, for the whitelist in config.yaml", runChats},
 	{"version", "Print the version", func(context.Context, []string) error {
 		fmt.Println(app.Name, app.Version)

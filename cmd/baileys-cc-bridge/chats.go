@@ -14,16 +14,26 @@ import (
 
 func runChats(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("chats", flag.ContinueOnError)
+	number := fs.String("number", "", "the number whose chats to list, when several are linked")
 	debug := fs.Bool("debug", false, "verbose logs")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: baileys-cc-bridge chats [-debug] [name filter]")
+		fmt.Fprintln(fs.Output(), "Usage: baileys-cc-bridge chats [-number N] [-debug] [name filter]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	filter := strings.ToLower(strings.Join(fs.Args(), " "))
-	wa, me, err := whatsapp.Connect(ctx, whatsapp.Options{Debug: *debug, Log: newLogger(*debug)})
+	lock, err := whatsapp.Lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	link, err := pickLink(*number)
+	if err != nil {
+		return err
+	}
+	wa, me, err := whatsapp.Connect(ctx, whatsapp.Options{ID: link.ID, Debug: *debug, Log: newLogger(*debug)})
 	if err != nil {
 		return err
 	}

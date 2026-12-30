@@ -28,35 +28,45 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// Account is the running bridge's WhatsApp side, as the panel sees it.
+// Accounts are the running bridge's WhatsApp numbers, as the panel sees them.
+type Accounts interface {
+	List() []Account
+	// Add starts linking one more number, or returns the one that is being linked already.
+	Add() (Account, error)
+}
+
+// Account is one number, or one being linked.
 type Account interface {
 	Status() Status
 	Groups(ctx context.Context) ([]whatsapp.Group, error)
-	// Logout unlinks the number and starts linking again. It returns at once; Status follows.
-	Logout()
+	// Remove unlinks the number, or gives up linking one. It returns at once; the account leaves
+	// List when it is done.
+	Remove()
 }
 
-// Status is where the WhatsApp side stands.
+// Status is where an account stands.
 type Status struct {
-	State      string       `json:"state"` // starting | linking | connected | logging_out
-	QR         string       `json:"-"`     // the code to scan while linking
+	ID         string       `json:"id"`
+	State      string       `json:"state"`            // starting | linking | connected | logging_out
+	Number     string       `json:"number,omitempty"` // once it is linked
+	QR         string       `json:"-"`                // the code to scan while linking
 	Me         *whatsapp.Me `json:"me,omitempty"`
-	ConfigPath string       `json:"-"`               // the linked number's config, while connected
-	Error      string       `json:"error,omitempty"` // why the last connection failed
+	ConfigPath string       `json:"-"`               // the number's config, while connected
+	Error      string       `json:"error,omitempty"` // why the last connection or link failed
 }
 
 type Options struct {
-	Addr    string // host:port; the host must be loopback
-	Account Account
-	Log     *slog.Logger
+	Addr     string // host:port; the host must be loopback
+	Accounts Accounts
+	Log      *slog.Logger
 }
 
 type server struct {
-	token   string
-	account Account
-	log     *slog.Logger
-	models  modelCache
-	health  healthCache
+	token    string
+	accounts Accounts
+	log      *slog.Logger
+	models   modelCache
+	health   healthCache
 }
 
 // LinkFile holds the running panel's link, for `baileys-cc-bridge ui`.
@@ -82,16 +92,17 @@ func Start(ctx context.Context, o Options) (string, error) {
 			return "", err
 		}
 	}
-	s := &server{token: token, account: o.Account, log: o.Log}
+	s := &server{token: token, accounts: o.Accounts, log: o.Log}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/status", s.status)
-	mux.HandleFunc("GET /api/state", s.state)
-	mux.HandleFunc("PUT /api/config", s.saveConfig)
-	mux.HandleFunc("GET /api/groups", s.groups)
-	mux.HandleFunc("GET /api/people", s.people)
+	mux.HandleFunc("GET /api/accounts", s.listAccounts)
+	mux.HandleFunc("POST /api/accounts", s.addAccount)
+	mux.HandleFunc("DELETE /api/accounts/{id}", s.removeAccount)
+	mux.HandleFunc("GET /api/accounts/{id}/state", s.state)
+	mux.HandleFunc("PUT /api/accounts/{id}/config", s.saveConfig)
+	mux.HandleFunc("GET /api/accounts/{id}/groups", s.groups)
+	mux.HandleFunc("GET /api/accounts/{id}/people", s.people)
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/engines", s.listEngines)
-	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("POST /api/pick-dir", s.pickDir)
 	mux.HandleFunc("POST /api/check-dir", s.checkDir)
 	sub, _ := fs.Sub(dist, "dist")

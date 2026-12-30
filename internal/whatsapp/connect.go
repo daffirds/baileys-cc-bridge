@@ -17,11 +17,8 @@ import (
 // ErrLoggedOut means WhatsApp unlinked this Mac: the device was removed on the phone, or a logout.
 var ErrLoggedOut = errors.New("WhatsApp logged this Mac out (the device was unlinked)")
 
-// Connect starts the sidecar and waits until it is connected to WhatsApp as the linked account.
+// Connect starts the sidecar and waits until it is connected to WhatsApp as the number linked under o.ID.
 func Connect(ctx context.Context, o Options) (*Client, *Me, error) {
-	if _, ok := Linked(); !ok {
-		return nil, nil, errors.New("this Mac is not linked to WhatsApp yet: run `baileys-cc-bridge login`")
-	}
 	c, err := Start(ctx, o)
 	if err != nil {
 		return nil, nil, err

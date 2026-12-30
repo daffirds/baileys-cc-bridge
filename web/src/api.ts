@@ -30,11 +30,13 @@ export type EngineHealth = {
   fix?: string;
 };
 
-export type Status = {
+// A WhatsApp number, or one being linked.
+export type Account = {
+  id: string;
   state: 'starting' | 'linking' | 'connected' | 'logging_out';
   me?: { id: string; lid?: string; name?: string };
-  number?: string; // the linked number, while connected
-  error?: string; // why the last connection failed
+  number?: string; // once it is linked
+  error?: string; // why the last connection or link failed
   qr?: string; // the code to scan while linking, as an image
 };
 
@@ -58,12 +60,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  status: () => call<Status>('GET', '/api/status'),
-  state: () => call<State>('GET', '/api/state'),
-  save: (config: Config) => call<{ ok: boolean }>('PUT', '/api/config', config),
-  groups: () => call<{ groups: Group[] }>('GET', '/api/groups'),
-  people: () => call<{ people: Person[] }>('GET', '/api/people'),
-  logout: () => call<{ ok: boolean }>('POST', '/api/logout'),
+  accounts: () => call<{ accounts: Account[] }>('GET', '/api/accounts'),
+  addAccount: () => call<{ id: string }>('POST', '/api/accounts'),
+  removeAccount: (id: string) => call<{ ok: boolean }>('DELETE', `/api/accounts/${id}`),
+  state: (id: string) => call<State>('GET', `/api/accounts/${id}/state`),
+  save: (id: string, config: Config) => call<{ ok: boolean }>('PUT', `/api/accounts/${id}/config`, config),
+  groups: (id: string) => call<{ groups: Group[] }>('GET', `/api/accounts/${id}/groups`),
+  people: (id: string) => call<{ people: Person[] }>('GET', `/api/accounts/${id}/people`),
   engines: (fresh = false) => call<{ engines: EngineHealth[] }>('GET', `/api/engines${fresh ? '?fresh=1' : ''}`),
   models: (engine: string) => call<{ models: Model[] }>('GET', `/api/models?engine=${encodeURIComponent(engine)}`),
   pickDir: (start: string) => call<{ path: string }>('POST', '/api/pick-dir', { start }),

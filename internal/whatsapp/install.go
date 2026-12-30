@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 
 	"github.com/daffirds/baileys-cc-bridge/internal/app"
 	"github.com/daffirds/baileys-cc-bridge/sidecar"
@@ -18,9 +19,14 @@ import (
 // SidecarDir is where the embedded sidecar is installed and run from.
 func SidecarDir() string { return filepath.Join(app.Home(), "sidecar") }
 
+// installing keeps numbers that connect at the same time from installing over each other.
+var installing sync.Mutex
+
 // install copies the embedded sidecar into SidecarDir and runs `npm ci` there whenever its
 // package-lock.json differs from the one last installed (first run, or after an upgrade).
 func install(ctx context.Context, log *slog.Logger) (string, error) {
+	installing.Lock()
+	defer installing.Unlock()
 	dir := SidecarDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err

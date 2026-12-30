@@ -19,46 +19,83 @@ import (
 	"github.com/daffirds/baileys-cc-bridge/internal/whatsapp"
 )
 
-var errNotConnected = errors.New("not connected to WhatsApp yet")
+var (
+	errNoAccount    = errors.New("this number is no longer linked")
+	errNotConnected = errors.New("not connected to WhatsApp yet")
+)
 
-// status is what the panel polls: where the WhatsApp side stands, with the QR code to scan (as an
-// image) while linking.
-func (s *server) status(w http.ResponseWriter, _ *http.Request) {
-	st := s.account.Status()
-	out := struct {
+// listAccounts is what the panel polls: where each number stands, with the QR code to scan (as an
+// image) while linking one.
+func (s *server) listAccounts(w http.ResponseWriter, _ *http.Request) {
+	type account struct {
 		Status
-		Number string `json:"number,omitempty"`
-		QR     string `json:"qr,omitempty"`
-	}{Status: st}
-	if st.Me != nil {
-		out.Number = user(st.Me.ID)
+		QR string `json:"qr,omitempty"`
 	}
-	if st.QR != "" {
-		if png, err := qrcode.Encode(st.QR, qrcode.Medium, 320); err == nil {
-			out.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	out := []account{}
+	for _, a := range s.accounts.List() {
+		acc := account{Status: a.Status()}
+		if acc.Status.QR != "" {
+			if png, err := qrcode.Encode(acc.Status.QR, qrcode.Medium, 320); err == nil {
+				acc.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+			}
 		}
+		out = append(out, acc)
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
 }
 
-// connected returns the linked number and its config path, or fails while there is none.
-func (s *server) connected() (number, path string, err error) {
-	st := s.account.Status()
-	if st.State != "connected" || st.Me == nil {
-		return "", "", errNotConnected
-	}
-	return user(st.Me.ID), st.ConfigPath, nil
-}
-
-// state is what the panel edits: the linked number's config as written, and the built-in system
-// prompt a chat starts from.
-func (s *server) state(w http.ResponseWriter, _ *http.Request) {
-	number, path, err := s.connected()
+// addAccount starts linking one more number; its QR code follows in listAccounts.
+func (s *server) addAccount(w http.ResponseWriter, _ *http.Request) {
+	a, err := s.accounts.Add()
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	cfg, err := config.Read(path)
+	writeJSON(w, http.StatusOK, map[string]string{"id": a.Status().ID})
+}
+
+// removeAccount unlinks a number, or gives up linking one.
+func (s *server) removeAccount(w http.ResponseWriter, r *http.Request) {
+	a, st, err := s.account(r)
+	if err == nil && st.Number != "" && st.State != "connected" {
+		err = errNotConnected
+	}
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	a.Remove()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// account returns the account a request names, and where it stands.
+func (s *server) account(r *http.Request) (Account, Status, error) {
+	for _, a := range s.accounts.List() {
+		if st := a.Status(); st.ID == r.PathValue("id") {
+			return a, st, nil
+		}
+	}
+	return nil, Status{}, errNoAccount
+}
+
+// connected returns the account a request names, or fails while it isn't connected.
+func (s *server) connected(r *http.Request) (Account, Status, error) {
+	a, st, err := s.account(r)
+	if err == nil && st.State != "connected" {
+		err = errNotConnected
+	}
+	return a, st, err
+}
+
+// state is what the panel edits: the linked number's config as written, and the built-in system
+// prompt a chat starts from.
+func (s *server) state(w http.ResponseWriter, r *http.Request) {
+	_, st, err := s.connected(r)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	cfg, err := config.Read(st.ConfigPath)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -67,7 +104,7 @@ func (s *server) state(w http.ResponseWriter, _ *http.Request) {
 		cfg.Chats = []config.Chat{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"chats_dir":       filepath.Join(app.AccountDir(number), "chats"),
+		"chats_dir":       filepath.Join(app.AccountDir(st.Number), "chats"),
 		"config":          cfg,
 		"default_prompts": map[string]string{"group": bridge.DefaultGroupPrompt, "direct": bridge.DefaultDirectPrompt},
 	})
@@ -75,7 +112,7 @@ func (s *server) state(w http.ResponseWriter, _ *http.Request) {
 
 // saveConfig writes the config; the running bridge picks it up within seconds.
 func (s *server) saveConfig(w http.ResponseWriter, r *http.Request) {
-	_, path, err := s.connected()
+	_, st, err := s.connected(r)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
@@ -85,7 +122,7 @@ func (s *server) saveConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := config.Save(path, &c); err != nil {
+	if err := config.Save(st.ConfigPath, &c); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -94,9 +131,14 @@ func (s *server) saveConfig(w http.ResponseWriter, r *http.Request) {
 
 // groups lists the linked number's groups, fresh from WhatsApp.
 func (s *server) groups(w http.ResponseWriter, r *http.Request) {
+	a, _, err := s.connected(r)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	groups, err := s.account.Groups(ctx)
+	groups, err := a.Groups(ctx)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -108,23 +150,13 @@ func (s *server) groups(w http.ResponseWriter, r *http.Request) {
 }
 
 // people lists the people the linked number knows by name, to pick a direct chat from.
-func (s *server) people(w http.ResponseWriter, _ *http.Request) {
-	number, _, err := s.connected()
+func (s *server) people(w http.ResponseWriter, r *http.Request) {
+	_, st, err := s.connected(r)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"people": whatsapp.People(number)})
-}
-
-// logout unlinks the number; the panel then shows a QR code for the next one.
-func (s *server) logout(w http.ResponseWriter, _ *http.Request) {
-	if _, _, err := s.connected(); err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	s.account.Logout()
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"people": whatsapp.People(st.Number)})
 }
 
 // pickDir shows the macOS folder chooser and returns the chosen path ("" when cancelled).
@@ -175,11 +207,4 @@ func (s *server) checkDir(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": dir})
 	}
-}
-
-// user is the part of a JID before the @ (and before a device suffix).
-func user(jid string) string {
-	u, _, _ := strings.Cut(jid, "@")
-	u, _, _ = strings.Cut(u, ":")
-	return u
 }

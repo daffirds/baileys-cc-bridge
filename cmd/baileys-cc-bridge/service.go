@@ -79,7 +79,7 @@ func runInstall(ctx context.Context, args []string) error {
 			if b, err := os.ReadFile(webui.LinkFile()); err == nil {
 				link := strings.TrimSpace(string(b))
 				fmt.Printf("Panel: %s (bookmark it, or open it with `%s ui`)\n", link, app.Name)
-				if _, linked := whatsapp.Linked(); linked { // unlinked, the bridge opens it itself
+				if len(whatsapp.Links()) > 0 { // unlinked, the bridge opens it itself
 					return exec.Command("open", link).Run()
 				}
 				return nil
