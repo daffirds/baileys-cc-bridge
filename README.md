@@ -58,6 +58,9 @@ works too, but then the agent writes as you.
 Then pick the chats it listens to; it ignores every other chat. Each one gets its own engine, model,
 folder and prompt.
 
+To run more than one number, open the menu under the panel's title and pick **Add number**. Each number
+has its own chats and settings.
+
 <p align="center">
   <img alt="The panel: the linked account, Mochi Bot, with Claude and Codex both ready, and three conversations. The open one, a group, shows its engine, permissions, model, effort, footer, folder and system prompt." src="assets/panel.png" width="760">
 </p>
@@ -109,6 +112,8 @@ applies from the chat's next message, after the agent has finished what it was d
 
 - If the bridge or the Mac is off, the messages that arrive meanwhile are lost. It doesn't catch up
   afterwards.
+- Two of your numbers in the same group, both picked there, are two agents that read each other's messages
+  and can keep each other talking.
 - Only one process can be connected to WhatsApp at a time, and `run`, `login`, `logout` and `chats`
   each connect. While the bridge is running, the others refuse to start.
 
@@ -119,11 +124,11 @@ applies from the chat's next message, after the agent has finished what it was d
 | `install` · `uninstall` | run in the background (launchd), or stop |
 | `ui` | open the panel |
 | `run [-debug] [-addr] [-open]` | run in this terminal instead |
-| `login [-phone N]` · `logout` | link or unlink the number from the terminal |
-| `chats [filter]` | the number's JID and its groups' JIDs |
+| `login [-phone N]` · `logout [-number N]` | link a number, or unlink one, from the terminal |
+| `chats [-number N] [filter]` | a number's JID and its groups' JIDs |
 
 After `npm update -g baileys-cc-bridge`, run `install` again to restart on the new version. Everything
-lives in `~/.baileys-cc-bridge/`: the linked device, `bridge.log`, and one folder per linked number
+lives in `~/.baileys-cc-bridge/`: the linked devices, `bridge.log`, and one folder per linked number
 with its settings and its chats' sessions. The transcripts stay where Claude Code and Codex keep
 their own.
 
