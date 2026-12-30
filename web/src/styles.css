@@ -47,7 +47,7 @@ body {
 }
 
 .page {
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
   padding: 0 20px 72px;
 }
@@ -110,6 +110,21 @@ p {
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+
+.brand > div {
+  min-width: 0;
+}
+
+/* One row where the buttons fit: a long name is cut short instead of pushing them below. */
+@media (min-width: 900px) {
+  .top {
+    flex-wrap: nowrap;
+  }
+
+  .top > .row {
+    flex: none;
+  }
 }
 
 .logo {
