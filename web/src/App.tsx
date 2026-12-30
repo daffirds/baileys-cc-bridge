@@ -103,7 +103,7 @@ function lastPicked(): string {
 }
 
 // App follows where each number stands and shows one of them: a QR code to scan while it is being
-// linked, the editor once it is. A logout or a new link switches the page by itself.
+// linked, the editor once it is. Removing a number or linking one switches the page by itself.
 export function App() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState('');
@@ -262,7 +262,7 @@ function Linking({ account, onCancel }: { account: Account; onCancel?: () => Pro
     </button>
   );
   if (account.state === 'logging_out') {
-    return <section className="card center muted">Logging out…</section>;
+    return <section className="card center muted">Removing…</section>;
   }
   if (account.state === 'linking' && account.qr) {
     return (
@@ -349,7 +349,6 @@ function Panel({ account, shown, switcher }: { account: Account; shown: boolean;
   };
 
   const me = account.me?.id ?? '';
-  const who = account.me?.name ? `${account.me.name} · +${account.number}` : `+${account.number}`;
 
   return (
     <main className="page" hidden={!shown}>
@@ -360,7 +359,7 @@ function Panel({ account, shown, switcher }: { account: Account; shown: boolean;
           {shown && <ThemeToggle />}
           <button type="button" className="ghost" onClick={() => setLeaving(true)}>
             <Icon name="logout" size={16} />
-            Log out
+            Remove number
           </button>
           <button type="button" className="primary" disabled={!chats} onClick={() => setAdding(true)}>
             <Icon name="plus" size={16} />
@@ -375,7 +374,7 @@ function Panel({ account, shown, switcher }: { account: Account; shown: boolean;
         )}
       </header>
       {error && <p className="error">{error}</p>}
-      {leaving && <LogoutModal id={id} who={who} onClose={() => setLeaving(false)} />}
+      {leaving && <RemoveNumberModal account={account} onClose={() => setLeaving(false)} />}
       {removing && (
         <RemoveModal
           chat={removing}
@@ -551,31 +550,32 @@ function RemoveModal({ chat, onRemove, onClose }: { chat: Chat; onRemove: () => 
   );
 }
 
-function LogoutModal({ id, who, onClose }: { id: string; who: string; onClose: () => void }) {
+function RemoveNumberModal({ account, onClose }: { account: Account; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const logout = async () => {
+  const remove = async () => {
     setBusy(true);
     setError('');
     try {
-      await api.removeAccount(id); // the page moves on once the bridge has let go
+      await api.removeAccount(account.id); // the page moves on once the bridge has let go
     } catch (e) {
       setError(message(e));
       setBusy(false);
     }
   };
   return (
-    <Modal title="Log out of WhatsApp?" onClose={onClose}>
+    <Modal title={`Remove ${accountName(account)}?`} onClose={onClose}>
       <p>
-        This unlinks the bridge from <b>{who}</b> and stops its agents.
+        <b>+{account.number}</b> is unlinked from this Mac and its agents stop.
       </p>
+      <p className="muted">Its conversations are kept: add it again and they come back.</p>
       {error && <p className="error small">{error}</p>}
       <div className="row end">
         <button type="button" onClick={onClose} disabled={busy}>
           Cancel
         </button>
-        <button type="button" className="primary danger-fill" onClick={logout} disabled={busy}>
-          {busy ? 'Logging out…' : 'Log out'}
+        <button type="button" className="primary danger-fill" onClick={remove} disabled={busy}>
+          {busy ? 'Removing…' : 'Remove'}
         </button>
       </div>
     </Modal>
